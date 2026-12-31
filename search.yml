@@ -1,14 +1,17 @@
+
 name: Search historical scholarly metadata
+
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Preview = first records; Contains = all words; Exact = whole field"
+        description: "Preview, article keywords, exact field, or Internet Archive books"
         type: choice
         options:
           - preview
           - contains
           - exact
+          - books
         default: preview
         required: true
       query:
@@ -17,7 +20,7 @@ on:
         required: false
         default: ""
       field:
-        description: "Optional exact header name (e.g. DOI); blank searches all fields"
+        description: "Article header or book title/author/subject/ISBN; blank searches all"
         type: string
         required: false
         default: ""
@@ -35,23 +38,42 @@ on:
         description: "Continue through entire archive to count all matches (slow)"
         type: boolean
         default: false
+      bulk_pdfs:
+        description: "Download explicitly reusable PDFs into a ZIP"
+        type: boolean
+        default: true
+      pdf_limit:
+        description: "Maximum number of PDFs (total size also capped)"
+        type: choice
+        options:
+          - "10"
+          - "25"
+          - "50"
+          - "100"
+        default: "25"
+
 concurrency:
   group: scholarly-metadata-pages
   cancel-in-progress: false
+
 permissions:
   contents: read
+
 jobs:
   search:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 180
+
     steps:
       - uses: actions/checkout@v4
+
       - name: Prepare website
         run: |
           mkdir -p site
           cp index.html site/index.html
           touch site/.nojekyll
+
       - name: Stream Figshare dataset and filter metadata
         env:
           MODE: ${{ inputs.mode }}
@@ -59,11 +81,23 @@ jobs:
           FIELD: ${{ inputs.field }}
           LIMIT: ${{ inputs.limit }}
           FULL_SCAN: ${{ inputs.full_scan }}
+          BULK_PDFS: ${{ inputs.bulk_pdfs }}
+          PDF_LIMIT: ${{ inputs.pdf_limit }}
         shell: bash
         run: |
           args=(--mode "$MODE" --query="$QUERY" --field="$FIELD" --limit "$LIMIT" --output site)
           if [[ "$FULL_SCAN" == "true" ]]; then args+=(--full); fi
-          python3 search_metadata.py "${args[@]}"
+          if [[ "$MODE" == "books" ]]; then
+            bookargs=(--query="$QUERY" --field="$FIELD" --limit "$LIMIT" --output site --pdf-limit "$PDF_LIMIT")
+            if [[ "$BULK_PDFS" == "true" ]]; then bookargs+=(--bulk); fi
+            python3 search_books.py "${bookargs[@]}"
+          else
+            python3 search_metadata.py "${args[@]}"
+            if [[ "$BULK_PDFS" == "true" && "$MODE" != "preview" ]]; then
+              python3 download_pdfs.py --site site --limit "$PDF_LIMIT"
+            fi
+          fi
+
       - name: Preserve result files for this run
         uses: actions/upload-artifact@v4
         with:
@@ -71,20 +105,28 @@ jobs:
           path: |
             site/results.json
             site/results.tsv
+            site/pdf-summary.json
+            site/pdf-manifest.tsv
+            site/matched-pdfs.zip
           retention-days: 7
+
       - name: Upload Pages website
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
   deploy:
     needs: search
     runs-on: ubuntu-latest
+
     permissions:
       pages: write
       id-token: write
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
       - name: Publish results
         id: deployment
