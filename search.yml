@@ -1,0 +1,91 @@
+name: Search historical scholarly metadata
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview = first records; Contains = all words; Exact = whole field"
+        type: choice
+        options:
+          - preview
+          - contains
+          - exact
+        default: preview
+        required: true
+      query:
+        description: "Search text or DOI (leave blank for Preview)"
+        type: string
+        required: false
+        default: ""
+      field:
+        description: "Optional exact header name (e.g. DOI); blank searches all fields"
+        type: string
+        required: false
+        default: ""
+      limit:
+        description: "Maximum records to publish (1–1000)"
+        type: choice
+        options:
+          - "50"
+          - "100"
+          - "250"
+          - "500"
+          - "1000"
+        default: "100"
+      full_scan:
+        description: "Continue through entire archive to count all matches (slow)"
+        type: boolean
+        default: false
+concurrency:
+  group: scholarly-metadata-pages
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  search:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare website
+        run: |
+          mkdir -p site
+          cp index.html site/index.html
+          touch site/.nojekyll
+      - name: Stream Figshare dataset and filter metadata
+        env:
+          MODE: ${{ inputs.mode }}
+          QUERY: ${{ inputs.query }}
+          FIELD: ${{ inputs.field }}
+          LIMIT: ${{ inputs.limit }}
+          FULL_SCAN: ${{ inputs.full_scan }}
+        shell: bash
+        run: |
+          args=(--mode "$MODE" --query="$QUERY" --field="$FIELD" --limit "$LIMIT" --output site)
+          if [[ "$FULL_SCAN" == "true" ]]; then args+=(--full); fi
+          python3 search_metadata.py "${args[@]}"
+      - name: Preserve result files for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: scholarly-metadata-results
+          path: |
+            site/results.json
+            site/results.tsv
+          retention-days: 7
+      - name: Upload Pages website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: search
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish results
+        id: deployment
+        uses: actions/deploy-pages@v4
