@@ -1,6 +1,4 @@
-
 name: Search historical scholarly metadata
-
 on:
   workflow_dispatch:
     inputs:
@@ -51,29 +49,23 @@ on:
           - "50"
           - "100"
         default: "25"
-
 concurrency:
   group: scholarly-metadata-pages
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
   search:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 180
-
     steps:
       - uses: actions/checkout@v4
-
       - name: Prepare website
         run: |
           mkdir -p site
           cp index.html site/index.html
           touch site/.nojekyll
-
       - name: Stream Figshare dataset and filter metadata
         env:
           MODE: ${{ inputs.mode }}
@@ -97,7 +89,6 @@ jobs:
               python3 download_pdfs.py --site site --limit "$PDF_LIMIT"
             fi
           fi
-
       - name: Preserve result files for this run
         uses: actions/upload-artifact@v4
         with:
@@ -109,24 +100,19 @@ jobs:
             site/pdf-manifest.tsv
             site/matched-pdfs.zip
           retention-days: 7
-
       - name: Upload Pages website
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
-
   deploy:
     needs: search
     runs-on: ubuntu-latest
-
     permissions:
       pages: write
       id-token: write
-
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Publish results
         id: deployment
